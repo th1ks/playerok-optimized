@@ -1,0 +1,13 @@
+<svg width="239" height="107" viewBox="630 -43 239 107" fill="none" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="s" gradientUnits="userSpaceOnUse" x1="72.6898" y1="26.176" x2="21.4181" y2="63.1049"><stop stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<linearGradient id="b" gradientUnits="userSpaceOnUse" x1="72.6898" y1="26.176" x2="21.4181" y2="63.1049"><stop stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient>
+<mask id="ms" maskUnits="userSpaceOnUse" x="-30" y="-30" width="245.8642" height="179.6569"><rect x="-30" y="-30" width="245.8642" height="179.6569" fill="url(#s)"/></mask>
+<mask id="mb" maskUnits="userSpaceOnUse" x="-30" y="-30" width="245.8642" height="179.6569"><rect x="-30" y="-30" width="245.8642" height="179.6569" fill="url(#b)"/></mask>
+<filter id="f" filterUnits="userSpaceOnUse" x="-30" y="-30" width="245.8642" height="179.6569" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="7.54622"/></filter>
+</defs>
+<g transform="matrix(-0.9474 -0.32 -0.2657 0.9641 853.3438 -27.5312)" opacity="0.75">
+<path d="M17.9343 85.2348C40.7597 79.7706 101.0841 67.2041 185.8642 119.6569C174.4515 111.4622 95.6925 56.9795 120.5357 48.4326C101.2132 55.0802 53.4767 43.2736 0 0C28.8035 22.9474 60.3244 70.4835 17.9343 85.2348Z" fill="#fff" mask="url(#ms)"/>
+<g mask="url(#mb)"><path d="M17.9343 85.2348C40.7597 79.7706 101.0841 67.2041 185.8642 119.6569C174.4515 111.4622 95.6925 56.9795 120.5357 48.4326C101.2132 55.0802 53.4767 43.2736 0 0C28.8035 22.9474 60.3244 70.4835 17.9343 85.2348Z" fill="#fff" filter="url(#f)"/></g>
+</g>
+</svg>

@@ -1,0 +1,22 @@
+{
+  "name": "playerok-nuxt",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev",
+    "build": "nuxt build",
+    "preview": "nuxt preview",
+    "generate": "nuxt generate"
+  },
+  "dependencies": {
+    "@nuxt/image": "^2.2.1",
+    "centrifuge": "5.8.0",
+    "htmlparser2": "12.0.0",
+    "linkifyjs": "4.3.3",
+    "nuxt": "^4.0.0",
+    "sharp": "^0.35.6",
+    "vue": "^3.5.0",
+    "vue-router": "^4.5.0",
+    "ws": "8.23.1"
+  }
+}

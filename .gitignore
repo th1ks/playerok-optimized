@@ -1,0 +1,24 @@
+# Dependencies, Nuxt build output and local caches
+node_modules/
+.nuxt/
+.nuxt-dev/
+.output/
+.cache/
+.data/
+dist/
+
+# Local settings, credentials and persistent account data
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+session.key
+
+# Local tools and logs
+.claude/
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db
