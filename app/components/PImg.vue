@@ -1,6 +1,7 @@
 <template>
   <span class="pimg" :class="state">
-    <img v-if="state !== 'unavailable'" ref="el" :src="source" :alt="alt" :width="width" :height="height" :loading="eager ? 'eager' : 'lazy'" :fetchpriority="eager ? 'high' : undefined" decoding="async" @load="state = 'loaded'" @error="tryFallback" />
+    <img v-if="source" :key="source" ref="el" :src="source" :alt="alt" :width="width" :height="height" :loading="eager ? 'eager' : 'lazy'" :fetchpriority="eager ? 'high' : undefined" decoding="async" @load="sync" @error="tryFallback" />
+    <span v-else-if="state === 'unavailable' && alt" role="img" :aria-label="alt" class="pimg-missing"><Icon name="eye-off-filled" :size="24" /></span>
   </span>
 </template>
 
@@ -14,23 +15,38 @@ const props = withDefaults(defineProps<{ src: string; fallbackSrc?: string; alt?
 const el = ref<HTMLImageElement | null>(null)
 const source = ref(props.src)
 const state = ref<'ssr' | 'pending' | 'loaded' | 'unavailable'>('ssr')
-function tryFallback() {
+let retried = false
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+function tryFallback(event?: Event) {
+  if (event && event.currentTarget !== el.value) return
+  if (!source.value || el.value?.getAttribute('src') !== source.value) return
+  state.value = 'pending'
   if (props.fallbackSrc && source.value !== props.fallbackSrc) {
-    state.value = 'pending'
     source.value = props.fallbackSrc
-  } else state.value = props.fallbackSrc ? 'unavailable' : 'loaded'
+    return
+  }
+  source.value = ''
+  if (retried) state.value = 'unavailable'
+  else {
+    retried = true
+    retryTimer = setTimeout(() => { source.value = props.src }, 700)
+  }
 }
 function sync() {
+  if (!source.value || el.value?.getAttribute('src') !== source.value) return
   if (!el.value?.complete) state.value = 'pending'
   else if (el.value.naturalWidth > 0) state.value = 'loaded'
   else tryFallback()
 }
 onMounted(sync)
-watch(() => props.src, (url) => {
-  source.value = url
+watch([() => props.src, () => props.fallbackSrc], ([url]) => {
+  clearTimeout(retryTimer)
+  retried = false
+  source.value = url ?? ''
   state.value = 'pending'
   nextTick(sync)
 })
+onScopeDispose(() => clearTimeout(retryTimer))
 </script>
 
 <style scoped>
@@ -39,4 +55,5 @@ watch(() => props.src, (url) => {
 .pimg.loaded { background: transparent; }
 .pimg img { display: block; width: 100%; height: 100%; object-fit: cover; transition: opacity .3s ease; }
 .pimg.pending img { opacity: 0; }
+.pimg-missing { display: grid; height: 100%; place-items: center; color: var(--text-tertiary); }
 </style>

@@ -21,8 +21,8 @@ export interface GamePreview {
 export interface CategoryHead { game: any | null; category: any | null; obtainingTypes: any[]; widgets: any[] }
 
 const TTL = 60_000
-const headCache = new Map<string, { t: number; p: Promise<CategoryHead | null> }>()
-const feedCache = new Map<string, { t: number; p: Promise<CatalogPage | null> }>()
+const headCache = new Map<string, { t: number; p: Promise<CategoryHead> }>()
+const feedCache = new Map<string, { t: number; p: Promise<CatalogPage> }>()
 
 function memo<T>(map: Map<string, { t: number; p: Promise<T> }>, key: string, fn: () => Promise<T>): Promise<T> {
   if (import.meta.server) return fn()
@@ -31,22 +31,35 @@ function memo<T>(map: Map<string, { t: number; p: Promise<T> }>, key: string, fn
   if (hit && now - hit.t < TTL) return hit.p
   const p = fn()
   map.set(key, { t: now, p })
-  p.then((v) => { if (v == null) map.delete(key) }, () => map.delete(key))
+  void p.catch(() => { if (map.get(key)?.p === p) map.delete(key) })
   if (map.size > 60) for (const [k, v] of map) if (now - v.t >= TTL) map.delete(k)
   return p
 }
 
-export function loadCategoryHead(gameSlug: string, catSlug: string): Promise<CategoryHead | null> {
+const categoryRead = {
+  retry: 0,
+  timeout: 15_000,
+  onResponseError({ response }: { response: Response }) {
+    if (response.status === 429) {
+      const seconds = Number(response.headers.get('retry-after')) || 30
+      throw createError({ statusCode: 429, data: { retryAt: Date.now() + seconds * 1000 } })
+    }
+  },
+}
+
+export function loadCategoryHead(gameSlug: string, catSlug: string): Promise<CategoryHead> {
   return memo(headCache, `${gameSlug}/${catSlug}`, () =>
-    $fetch<CategoryHead>('/api/category-page', { query: { game: gameSlug, category: catSlug }, ignoreResponseError: true }).catch(() => null),
+    $fetch<CategoryHead>('/api/category-page', { ...categoryRead, query: { game: gameSlug, category: catSlug } }).catch(error => {
+      if (error.status === 404) return { game: error.data?.game ?? null, category: null, obtainingTypes: [], widgets: [] }
+      throw error
+    }),
   )
 }
 
-export function loadCategoryFeed(filter: CatalogFilter, order: CatalogOrder | undefined, seed: number): Promise<CatalogPage | null> {
+export function loadCategoryFeed(filter: CatalogFilter, order: CatalogOrder | undefined, seed: number, cursor?: string): Promise<CatalogPage> {
   const key = JSON.stringify([filter, order ?? null, seed])
-  return memo(feedCache, key, () =>
-    $fetch<CatalogPage>('/api/catalog', { method: 'POST', body: { kind: 'category-feed', filter, page: { seed, order } } }).catch(() => null),
-  )
+  const load = () => $fetch<CatalogPage>('/api/catalog', { ...categoryRead, method: 'POST', body: { kind: 'category-feed', filter, page: { seed, order, cursor } } })
+  return cursor ? load() : memo(feedCache, key, load)
 }
 
 /** The feed filter of a category page opened without query parameters. */
@@ -90,8 +103,8 @@ export function useGameNav() {
     const cat = catSlug ? p?.categories.find((c) => c.slug === catSlug) : p?.categories[0]
     const slug = catSlug || cat?.slug
     if (!slug) return
-    loadCategoryHead(gameSlug, slug)
-    if (p?.id && cat?.id) loadCategoryFeed(defaultCategoryFilter(p.id, cat.id), undefined, seed.value)
+    void loadCategoryHead(gameSlug, slug).catch(() => {})
+    if (p?.id && cat?.id) void loadCategoryFeed(defaultCategoryFilter(p.id, cat.id), undefined, seed.value).catch(() => {})
   }
 
   /**

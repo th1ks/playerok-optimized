@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile, stat } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import sharp from 'sharp'
 
@@ -11,7 +11,6 @@ import sharp from 'sharp'
 const ALLOWED_HOSTS = new Set(['i.playerok.com', 'playerok.com', 'c4ff76d3-4b2c-44ab-8aa4-50f756d57464.selcdn.net', 'playerok.fra1.digitaloceanspaces.com', 'sapi.playerok.com'])
 const CACHE_DIR = join(process.cwd(), '.cache', 'img')
 const inflight = new Map<string, Promise<Buffer>>()
-let dirReady: Promise<void> | null = null
 
 function clampInt(v: any, min: number, max: number, dflt: number) {
   const n = parseInt(String(v ?? ''), 10)
@@ -21,6 +20,7 @@ function clampInt(v: any, min: number, max: number, dflt: number) {
 
 async function build(u: string, w: number, h: number, q: number, token?: string): Promise<Buffer> {
   const res = await fetch(u, {
+    signal: AbortSignal.timeout(10_000),
     headers: {
       ...(token ? { cookie: `token=${token}`, authorization: `Bearer ${token}` } : {}),
       'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
@@ -34,10 +34,11 @@ async function build(u: string, w: number, h: number, q: number, token?: string)
   if (w && h) img = img.resize({ width: w, height: h, fit: 'cover', position: 'centre', withoutEnlargement: true })
   else if (h) img = img.resize({ height: h, withoutEnlargement: true })
   else if (w) img = img.resize({ width: w, withoutEnlargement: true })
-  return img.webp({ quality: q, effort: 4 }).toBuffer()
+  return img.webp({ quality: q, effort: 3 }).toBuffer()
 }
 
 export default defineEventHandler(async (event) => {
+  setHeader(event, 'cache-control', 'no-store')
   const qs = getQuery(event)
   const u = String(qs.u || '')
   let url: URL
@@ -54,35 +55,33 @@ export default defineEventHandler(async (event) => {
     : createHash('sha1').update(`${u}|${w}|${h}|${q}`).digest('hex')
   const file = join(CACHE_DIR, key.slice(0, 2), key + '.webp')
 
-  setHeader(event, 'content-type', 'image/webp')
-  setHeader(event, 'cache-control', authImage ? 'private, no-store' : 'public, max-age=2592000, immutable')
-  setHeader(event, 'x-img-key', key)
-
-  // Disk cache
-  if (!authImage) {
-    try {
-      const st = await stat(file)
-      if (st.size > 0) return await readFile(file)
-    } catch {}
-  }
-
   // Collapse concurrent requests for the same key
   let p = inflight.get(key)
   if (!p) {
     p = (async () => {
+      if (!authImage) {
+        try {
+          const cached = await readFile(file)
+          if (cached.length) return cached
+        } catch {}
+      }
       const buf = await build(u, w, h, q, token)
       if (authImage) return buf
+      const tmp = file + '.' + process.pid + '.tmp'
       try {
-        dirReady ||= mkdir(CACHE_DIR, { recursive: true }).then(() => {})
-        await dirReady
         await mkdir(join(CACHE_DIR, key.slice(0, 2)), { recursive: true })
-        await writeFile(file, buf)
-      } catch {}
+        await writeFile(tmp, buf)
+        await rename(tmp, file)
+      } catch { await rm(tmp, { force: true }).catch(() => {}) }
       return buf
     })()
     inflight.set(key, p)
     const finished = () => inflight.delete(key)
     void p.then(finished, finished)
   }
-  return await p
+  const image = await p
+  setHeader(event, 'content-type', 'image/webp')
+  setHeader(event, 'cache-control', authImage ? 'private, no-store' : 'public, max-age=2592000, immutable')
+  setHeader(event, 'x-img-key', key)
+  return image
 })

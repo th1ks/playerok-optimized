@@ -2,7 +2,6 @@ import { fillProfileItemPositions, gql, sessionToken, UpstreamGqlError } from '.
 import { PROFILE_ITEM_STATUS_ACTIVE } from '../../shared/utils/profileStatuses'
 import { chatIdPattern } from '../../shared/utils/chat'
 import { minimumWithdrawalMessage, validWithdrawalAmount } from '../../shared/utils/withdrawal'
-import { manualListingChange } from '../utils/manualListing'
 
 const userChatOperations = new Set(['chats', 'chat', 'chatMessages', 'markChatAsRead', 'toggleChatBookmark'])
 
@@ -46,15 +45,10 @@ export default defineEventHandler(async (event) => {
       if (viewer.id !== userId) throw createError({ statusCode: 403 })
       if (activeProfile) activeProfileOwner = viewer.id
     }
-    const perform = () => gql(operationName, activeProfile ? {
+    const data = await gql(operationName, activeProfile ? {
       pagination: variables.pagination,
       filter: { userId, status: statuses.length ? statuses : ['APPROVED'] },
     } : variables, event)
-    const data = ['publishItem', 'increaseItemPriorityStatus'].includes(operationName) && typeof variables.input?.itemId === 'string'
-      ? await manualListingChange(event, variables.input.itemId, perform, result => {
-        const updated = result?.[operationName]
-        return updated?.id ? { id: updated.id, priority: updated.priority, optionId: variables.input.priorityStatuses?.[0] } : undefined
-      }, operationName === 'publishItem') : await perform()
     return { data: activeProfileOwner && data ? await fillProfileItemPositions(event, activeProfileOwner, data) : data }
   } catch (e: any) {
     if (e instanceof UpstreamGqlError) {

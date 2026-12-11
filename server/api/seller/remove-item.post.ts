@@ -1,5 +1,4 @@
 import { requireEditableListing } from '../../utils/editableListing'
-import { manualListingChange } from '../../utils/manualListing'
 import { gql, sessionToken, UpstreamGqlError } from '../../utils/upstream'
 
 export default defineEventHandler(async event => {
@@ -9,8 +8,7 @@ export default defineEventHandler(async event => {
   const body = await readBody<{ slug?: string }>(event)
   const item = await requireEditableListing(event, body?.slug)
   try {
-    const data = await manualListingChange(event, item.id, () => gql<{ removeItem?: { id: string } }>('removeItem', { id: item.id }, event),
-      response => ({ stop: response.removeItem?.id === item.id }))
+    const data = await gql<{ removeItem?: { id: string } }>('removeItem', { id: item.id }, event)
     if (data.removeItem?.id !== item.id) throw createError({ statusCode: 502, message: 'Playerok не подтвердил удаление товара' })
     return { userId: item.user!.id, username: item.user?.username }
   } catch (error) {

@@ -33,8 +33,6 @@ export default defineNuxtConfig({
   routeRules: {
     // Static-ish pages can be cached on the edge / in Nitro
     '/agreement': { prerender: false },
-    // Resized images: served by server/api/img.get.ts with its own disk cache.
-    '/api/img': { headers: { 'cache-control': 'public, max-age=2592000, immutable' } },
   },
   nitro: {
     compressPublicAssets: true,
@@ -62,7 +60,6 @@ export default defineNuxtConfig({
     ],
   },
   runtimeConfig: {
-    relistDirectory: '',
     chatTemplatesDirectory: '.cache/chat-templates',
     supportRefundsDirectory: '.cache/support-refunds',
     upstream: {

@@ -5,11 +5,11 @@
     <!-- hero -->
     <section class="gp-hero-wrap">
       <div class="gp-hero" :class="{ 'gp-hero-wait': !game?.banner?.url }">
-        <img v-if="game?.banner?.url" :key="game.banner.url" :src="imgSize(game.banner.url, 480)" :alt="heading" class="gp-hero-img" :class="{ shown: bannerShown }" fetchpriority="high" decoding="async" @load="bannerShown = true" @vue:mounted="checkBanner" />
+        <PImg v-if="game?.banner?.url" :src="imgSize(game.banner.url, 480)" :fallback-src="game.banner.url" :alt="heading" class="gp-hero-img" eager />
         <div class="gp-hero-shade" />
         <SpecialEventFrame v-if="game?.banner?.url && winterCategory?.bannerMask" kind="category-banner" />
         <div class="gp-hero-info">
-          <span class="gp-hero-logo" :class="{ skeleton: !game?.logo?.url }"><img v-if="game?.logo?.url" :src="imgSize(game.logo.url, 128, 128)" :alt="heading" width="64" height="64" /></span>
+          <span class="gp-hero-logo" :class="{ skeleton: !game?.logo?.url }"><PImg v-if="game?.logo?.url" :src="imgSize(game.logo.url, 128, 128)" :fallback-src="game.logo.url" :alt="heading" width="64" height="64" /></span>
           <h1 v-if="heading" class="gp-title">{{ heading }}</h1>
           <span v-else class="skeleton gp-title-sk" />
         </div>
@@ -70,7 +70,7 @@
       <div class="container gp-meta">
         <div class="gp-count">
           <span v-if="countShown != null" class="gp-count-text">{{ countLabel }}</span>
-          <span v-else class="skeleton gp-count-sk" />
+          <span v-else-if="!catalogError" class="skeleton gp-count-sk" />
           <button v-if="activeN || applied.searchQuery" type="button" class="gp-reset" @click="resetAll">Сбросить</button>
         </div>
         <button type="button" class="gp-sort" @click="modal = 'sort'">
@@ -80,7 +80,11 @@
       </div>
 
       <div class="container">
-        <ItemGrid :items="items" :loading="loading" :has-more="hasMore" :show-game="false" :skeletons="10" @more="more" />
+        <ItemGrid v-if="!catalogError || items.length" :items="items" :loading="loading" :has-more="hasMore && !catalogError" :show-game="false" :skeletons="10" @more="more" />
+        <div v-if="catalogError" class="gp-load-error" role="status">
+          <span>{{ moreError ? 'Не удалось загрузить ещё товары' : 'Не удалось загрузить каталог' }}</span>
+          <button type="button" class="btn" :disabled="requestPending" @click="retryCatalog">Повторить</button>
+        </div>
       </div>
     </section>
 
@@ -112,7 +116,6 @@ definePageMeta({ layout: 'game', key: (r) => String(r.params.game) })
 
 const route = useRoute()
 const router = useRouter()
-const api = useApi()
 const gameSlug = String(route.params.game)
 const catSlug = computed(() => String(route.params.category))
 const { winter } = useSpecialEvent()
@@ -131,15 +134,10 @@ const headReq = useAsyncData(() => `cat-head:${gameSlug}/${catSlug.value}`, () =
 if (import.meta.server) {
   await headReq
   const h = headReq.data.value
-  if (!h?.game) throw createError({ statusCode: 404, statusMessage: 'Игра не найдена', fatal: true })
-  if (!h.category) throw createError({ statusCode: 404, statusMessage: 'Категория не найдена', fatal: true })
+  if (h && !h.game) throw createError({ statusCode: 404, statusMessage: 'Игра не найдена', fatal: true })
+  if (h && !h.category) throw createError({ statusCode: 404, statusMessage: 'Категория не найдена', fatal: true })
 }
-const { data: head, pending: headPending } = headReq
-
-/* banner fades in once decoded (an already cached image shows at once) */
-const bannerShown = ref(!!head.value?.game?.banner?.url && (import.meta.server || useNuxtApp().isHydrating))
-function checkBanner(v: any) { const el = v?.el as HTMLImageElement | undefined; if (el?.complete && el.naturalWidth) bannerShown.value = true }
-watch(() => head.value?.game?.banner?.url, () => { if (!head.value?.game?.banner?.url) bannerShown.value = false })
+const { data: head, pending: headPending, error: headError } = headReq
 
 // keep the last full game while another tab of the same game is loading
 const lastGame = shallowRef<any>(head.value?.game ?? null)
@@ -156,12 +154,6 @@ watch([headPending, head], ([pending, h]) => {
   if (!import.meta.client || pending || !h) return
   if (!h.game) showError({ statusCode: 404, statusMessage: 'Игра не найдена' })
   else if (!h.category) showError({ statusCode: 404, statusMessage: 'Категория не найдена' })
-})
-
-// warm the neighbouring tabs once the page is idle
-onMounted(() => {
-  const idle = (window as any).requestIdleCallback || ((f: () => void) => setTimeout(f, 300))
-  idle(() => { for (const c of (game.value?.categories || []).slice(0, 6)) if (c.slug !== catSlug.value) loadCategoryHead(gameSlug, c.slug) })
 })
 
 const heading = computed(() => `${cat.value?.name ?? ''} ${game.value?.name ?? ''}`.trim())
@@ -201,20 +193,32 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
 /* ---------- listing: category feed (48 per page, total count, official flag) ---------- */
 const seed = nav.seed
 const feedKey = computed(() => `feed:${cat.value?.id}:${JSON.stringify(filter.value)}:${order.value ?? ''}`)
-const { data: feed, pending: feedPending } = await useAsyncData(
+const { data: feed, pending: feedPending, error: feedError, refresh: refreshFeed } = await useAsyncData(
   () => feedKey.value,
   () => (game.value?.id && cat.value?.id ? loadCategoryFeed(filter.value, order.value, seed.value) : Promise.resolve(null)),
   { lazy: true, default: () => null },
 )
-const extra = ref<CatalogItem[]>([])
+const extra = shallowRef<CatalogItem[]>([])
 const cursor = ref('')
 const hasMoreExtra = ref<boolean | null>(null)
 const loadingMore = ref(false)
-watch(feed, () => { extra.value = []; cursor.value = ''; hasMoreExtra.value = null })
+const moreError = shallowRef<{ statusCode?: number; data?: { retryAt?: number } }>()
+let generation = 0
+watch([feedKey, feed], () => {
+  generation++
+  extra.value = []
+  cursor.value = ''
+  hasMoreExtra.value = null
+  moreError.value = undefined
+  loadingMore.value = false
+})
 
 /** also "loading" while the ids are not known yet, so the grid shows skeletons and never a false "nothing found" */
 const feedLoading = computed(() => feedPending.value || !(game.value?.id && cat.value?.id) || !feed.value)
-const items = computed(() => (feedLoading.value ? [] : [...(feed.value?.items ?? []), ...extra.value]))
+const items = computed(() => {
+  if (feedLoading.value || !feed.value) return []
+  return extra.value.length ? [...feed.value.items, ...extra.value] : feed.value.items
+})
 const loading = computed(() => feedLoading.value || loadingMore.value)
 const hasMore = computed(() => !feedLoading.value && (hasMoreExtra.value ?? feed.value?.hasNextPage ?? false))
 const hasOfficial = computed(() => !!feed.value?.hasOfficial || applied.value.onlyOfficial)
@@ -227,19 +231,44 @@ const countLabel = computed(() => {
 
 async function more() {
   if (loadingMore.value || !hasMore.value) return
-  const key = feedKey.value
+  const current = generation
   loadingMore.value = true
   try {
-    const page = await api.catalog('category-feed', filter.value, { seed: seed.value, order: order.value, cursor: cursor.value || feed.value?.endCursor })
-    if (key !== feedKey.value) return
+    const page = await loadCategoryFeed(filter.value, order.value, seed.value, cursor.value || feed.value?.endCursor)
+    if (current !== generation) return
     const seen = new Set([...(feed.value?.items ?? []), ...extra.value].map((i) => i.id))
-    extra.value.push(...page.items.filter((i) => !seen.has(i.id)))
+    extra.value = [...extra.value, ...page.items.filter((i) => !seen.has(i.id))]
     cursor.value = page.endCursor
     hasMoreExtra.value = page.hasNextPage
+    moreError.value = undefined
+  } catch (error: any) {
+    if (current === generation) moreError.value = error
   } finally {
-    loadingMore.value = false
+    if (current === generation) loadingMore.value = false
   }
 }
+
+const catalogError = computed(() => headError.value || feedError.value || moreError.value)
+const requestPending = computed(() => headPending.value || feedPending.value || loadingMore.value)
+function retryCatalog() {
+  if (headError.value) return headReq.refresh()
+  if (feedError.value) return refreshFeed()
+  if (moreError.value) return more()
+}
+onMounted(() => {
+  let attempts = 0
+  watch([catalogError, requestPending, catSlug, feedKey], ([error, busy, slug, key], previous, onCleanup) => {
+    if (slug !== previous[2] || key !== previous[3]) attempts = 0
+    if (busy) return
+    if (!error) { attempts = 0; return }
+    const status = error.statusCode
+    if (attempts >= 2 || (status && status < 500 && status !== 408 && status !== 429)) return
+    const retryAt = Number((error.data as { retryAt?: number } | undefined)?.retryAt) || 0
+    const delay = Math.max(600 * 2 ** attempts, retryAt - Date.now())
+    const timer = setTimeout(() => { attempts++; void retryCatalog() }, Math.min(delay, 2_147_483_647))
+    onCleanup(() => clearTimeout(timer))
+  }, { immediate: true })
+})
 
 /* ---------- chips ---------- */
 interface Chip { key: string; label: string; icon?: string; active: boolean; cls?: string; click: () => void }
@@ -333,8 +362,7 @@ function tabHover(slug: string) { return nav.hoverHandlers(() => gameSlug, () =>
 /* hero */
 .gp-hero-wrap { width: 100%; max-width: 1560px; margin: 0 auto; }
 .gp-hero { position: relative; height: 140px; border-radius: 16px 16px 0 0; background: var(--bg-tertiary); overflow: hidden; }
-.gp-hero-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; user-select: none; pointer-events: none; opacity: 0; transition: opacity .3s ease; }
-.gp-hero-img.shown { opacity: 1; }
+.gp-hero-img { position: absolute; inset: 0; user-select: none; pointer-events: none; }
 .gp-hero-wait { animation: pulse 1.25s cubic-bezier(.4, 0, .6, 1) infinite; }
 .gp-title-sk { display: block; width: 200px; height: 24px; border-radius: 8px; background: rgba(255, 255, 255, .12); }
 .gp-tabs-sk { display: flex; gap: 24px; height: 40px; padding-bottom: 12px; overflow: hidden; }
@@ -344,7 +372,6 @@ function tabHover(slug: string) { return nav.hoverHandlers(() => gameSlug, () =>
 .gp-hero-info { position: absolute; left: 16px; bottom: 16px; max-width: calc(100% - 32px); display: flex; align-items: center; gap: 12px; }
 .gp-hero-logo { position: relative; flex-shrink: 0; width: 56px; height: 56px; border-radius: 16px; background: var(--bg-quaternary); }
 .gp-hero-logo::after { content: ''; position: absolute; inset: 0; border-radius: inherit; border: 1px solid rgba(255, 255, 255, .4); }
-.gp-hero-logo img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .gp-title { min-width: 0; margin: 0; font-size: 20px; line-height: 30px; font-weight: 700; color: #fff; }
 
 /* tabs */
@@ -396,6 +423,7 @@ function tabHover(slug: string) { return nav.hoverHandlers(() => gameSlug, () =>
 .gp-count { display: flex; align-items: baseline; gap: 6px; }
 .gp-count-text { font-size: 12px; line-height: 16px; color: var(--text-muted); }
 .gp-count-sk { display: inline-block; width: 120px; height: 12px; border-radius: 4px; }
+.gp-load-error { display: grid; justify-items: center; gap: 12px; padding: 32px 0; color: var(--text-secondary); }
 .gp-reset { color: var(--brand); font-size: 12px; line-height: 16px; transition: color .15s var(--ease-default); }
 .gp-reset:hover { color: var(--brand-hover); }
 .gp-sort { display: flex; align-items: center; gap: 6px; height: 32px; color: var(--text-primary); font-weight: 500; transition: color .2s var(--ease-out); }

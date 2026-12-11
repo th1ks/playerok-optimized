@@ -29,7 +29,7 @@
           </div>
         </div>
 
-        <div class="f-copy"><span>{{ year }} © Playerok — маркетплейс игровых товаров и услуг. Все права защищены.</span></div>
+        <div class="f-copy"><span>2026 © «БигДата Текнолоджис Лимитед» (BigData Technologies Limited)</span></div>
 
         <div class="f-support">
           <NuxtLink :to="supportTo" class="f-support-btn">Написать в поддержку</NuxtLink>
@@ -41,7 +41,6 @@
 
 <script setup lang="ts">
 const { viewer } = useViewer()
-const year = new Date().getFullYear()
 const supportTo = computed(() => {
   const id = (viewer.value as any)?.supportChatId
   return id ? `/chats/${id}` : viewer.value ? '/chats' : '/profile/auth'
@@ -62,7 +61,7 @@ const links = [
   { name: 'Политика конфиденциальности', to: '/privacy' },
   { name: 'Пользовательское соглашение', to: '/agreement' },
   { name: 'Условия продажи', to: '/terms-of-sale' },
-  { name: 'Контакты', to: '/contacts' },
+  { name: 'GitHub', to: 'https://github.com/th1ks/playerok-optimized' },
 ]
 const socials = [
   { name: 'Telegram', src: '/images/icons/socials/Telegram.svg', href: 'https://telegram.me/+gj4Nn31kco84YjUy' },

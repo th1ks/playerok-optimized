@@ -1,6 +1,6 @@
 <template>
   <span v-if="count && count > 0" class="chat-nav-badge">
-    <span aria-hidden="true">{{ count }}</span>
+    <span aria-hidden="true">{{ count > 99 ? '99+' : count }}</span>
     <span class="sr-only">Непрочитанных чатов {{ count }}</span>
   </span>
 </template>

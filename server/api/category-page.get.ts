@@ -1,4 +1,4 @@
-import { gql, rest } from '../utils/upstream'
+import { gql, rest, UpstreamGqlError } from '../utils/upstream'
 
 /**
  * Everything the category page header needs, in one round trip:
@@ -21,7 +21,10 @@ export default defineEventHandler(async (event) => {
   if (!SLUG.test(gameSlug) || !SLUG.test(catSlug)) throw createError({ statusCode: 404, statusMessage: 'Not found' })
 
   const game = await gql<{ game: any }>('GamePage', { slug: gameSlug }, event)
-    .then((d) => d?.game ?? null).catch(unlessRateLimited(null))
+    .then((d) => d?.game ?? null).catch(error => {
+      if (error instanceof UpstreamGqlError && error.errors.some(e => e.extensions?.code === 'NOT_FOUND' || e.extensions?.http?.status === 404)) return null
+      throw error
+    })
   const base = game?.categories?.find((c: any) => c.slug === catSlug)
   if (!base) {
     setResponseStatus(event, 404)
@@ -32,7 +35,7 @@ export default defineEventHandler(async (event) => {
     gql<{ gameCategory: any }>('GamePageCategory', { id }, event).then((d) => d?.gameCategory ?? null).catch(unlessRateLimited(null)),
     gql<{ gameCategoryObtainingTypes: { edges: Array<{ node: any }> } }>('gameCategoryObtainingTypes', { pagination: { first: 20 }, filter: { gameCategoryId: id } }, event)
       .then((d) => d.gameCategoryObtainingTypes.edges.map((e) => e.node)).catch(unlessRateLimited([])),
-    rest<any[]>('/quick-deal-widgets?gameCategoryId=' + encodeURIComponent(id), event).then((w) => (Array.isArray(w) ? w : [])).catch(unlessRateLimited([])),
+    rest<any[]>('/quick-deal-widgets?gameCategoryId=' + encodeURIComponent(id), event, 'rest', AbortSignal.timeout(5_000)).then((w) => (Array.isArray(w) ? w : [])).catch(unlessRateLimited([])),
   ])
   return { game, category: { ...base, ...(category || {}) }, obtainingTypes, widgets }
 })

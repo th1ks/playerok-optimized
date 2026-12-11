@@ -1,12 +1,26 @@
 import { chatIdPattern } from '../../../shared/utils/chat'
-import { gql, sessionToken } from '../../utils/upstream'
-import { relistStore } from '../../utils/relistStore'
-import { liveListingStatuses } from '../../utils/relistWorker'
+import { gql, sessionToken, UpstreamGqlError } from '../../utils/upstream'
+
+interface SellerItem {
+  id: string
+  user?: { id: string }
+  priority?: string | null
+  keepInSale?: boolean | null
+  keepInSaleAvailable?: boolean | null
+}
+
+function setting(item: SellerItem) {
+  if (item.keepInSale === undefined) throw createError({ statusCode: 502, message: 'Playerok не вернул настройку товара' })
+  return {
+    enabled: item.keepInSale === true,
+    notice: !item.keepInSale && !item.keepInSaleAvailable ? 'Для этого товара Playerok не предлагает автоматическое перевыставление.' : '',
+    priority: item.priority ?? '',
+  }
+}
 
 export default defineEventHandler(async event => {
-  const token = sessionToken(event)
-  if (!token) throw createError({ statusCode: 401 })
   setHeader(event, 'cache-control', 'private, no-store')
+  if (!sessionToken(event)) throw createError({ statusCode: 401 })
   const method = getMethod(event)
   if (method !== 'GET' && method !== 'PUT') throw createError({ statusCode: 405 })
   const origin = getHeader(event, 'origin')
@@ -16,17 +30,24 @@ export default defineEventHandler(async event => {
   if (typeof id !== 'string' || !chatIdPattern.test(id) || (method === 'PUT' && typeof input.enabled !== 'boolean')) {
     throw createError({ statusCode: 400 })
   }
-  const { viewer } = await gql<{ viewer: { id: string } | null }>('viewer', {}, event)
-  if (!viewer) throw createError({ statusCode: 401 })
-  const store = relistStore()
-  if (method === 'PUT' && input.enabled) {
-    const { item } = await gql<{ item: { id: string; user?: { id: string }; status: string; priority?: string; deletedAt?: string } | null }>('item', { id }, event)
+  try {
+    const [{ viewer }, { item }] = await Promise.all([
+      gql<{ viewer: { id: string } | null }>('viewer', {}, event),
+      gql<{ item: SellerItem | null }>('item', { id }, event),
+    ])
+    if (!viewer) throw createError({ statusCode: 401 })
     if (!item || item.id !== id || item.user?.id !== viewer.id) throw createError({ statusCode: 403 })
-    if (item.deletedAt || !(liveListingStatuses.has(item.status) || item.status === 'DRAFT' || store.rule(id)?.enabled)) {
-      throw createError({ statusCode: 409, message: 'В этом статусе автоматическое выставление недоступно' })
+    if (method === 'GET') return setting(item)
+    if (input.enabled && !item.keepInSaleAvailable && !item.keepInSale) {
+      throw createError({ statusCode: 409, message: 'Для этого товара автоматическое перевыставление недоступно' })
     }
-    store.enable(id, viewer.id, token, item.priority || '')
-  } else if (method === 'PUT') store.disable(id, viewer.id)
-  const rule = store.rule(id)
-  return rule?.enabled && rule.owner === viewer.id ? { enabled: true, notice: rule.notice, priority: rule.priority } : { enabled: false, notice: '', priority: '' }
+    const { updateItem } = await gql<{ updateItem: SellerItem | null }>('updateItem', { input: { id, keepInSale: input.enabled } }, event)
+    if (updateItem?.id !== id || updateItem.keepInSale !== input.enabled) {
+      throw createError({ statusCode: 502, message: 'Playerok не подтвердил изменение настройки' })
+    }
+    return setting(updateItem)
+  } catch (error) {
+    if (error instanceof UpstreamGqlError) throw createError({ statusCode: 422, message: error.message })
+    throw error
+  }
 })

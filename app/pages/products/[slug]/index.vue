@@ -24,7 +24,7 @@
         <section class="pp-slider" aria-label="Изображения товара">
           <div ref="track" class="pp-track scroller" @scroll.passive="onSlide">
             <button v-for="(src, i) in view?.images.length ? view.images : [null]" :key="`${i}:${src ?? ''}`" type="button" class="pp-slide" :aria-label="`Открыть изображение ${i + 1}`" @click="src && (viewer = i)">
-              <PImg v-if="src" :src="imgSize(src, 1000)" :alt="view?.name" width="995" height="746" :eager="i === 0" />
+              <PImg v-if="src" :src="imgSize(src, 1000)" :fallback-src="src" :alt="view?.name" width="995" height="746" :eager="i === 0" />
               <span v-else-if="view && !view.images.length" class="pp-noimg"><Icon name="eye-off-filled" :size="40" /></span>
               <span v-else class="skeleton pp-slide-sk" />
             </button>

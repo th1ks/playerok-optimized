@@ -1,6 +1,5 @@
 import { baseHeaders, expireAccountReads, gql, listingBeforeWrite, rateLimitError, rememberListingTransition, sessionToken, UPSTREAM } from '../../utils/upstream'
 import type { ListingSnapshot } from '../../utils/listingTransitions'
-import { manualListingChange } from '../../utils/manualListing'
 
 export default defineEventHandler(async (event) => {
   if (!sessionToken(event)) throw createError({ statusCode: 401 })
@@ -15,22 +14,19 @@ export default defineEventHandler(async (event) => {
   }
   setHeader(event, 'cache-control', 'private, no-store')
   const previous = listingBeforeWrite(event, id)
-  const result = await manualListingChange(event, id, async () => {
-    const response = await fetch(`${UPSTREAM.rest}/item/${id}/${action}`, {
-      method: 'POST',
-      headers: baseHeaders(event, { accept: 'application/json' }),
-      signal: AbortSignal.timeout(10_000),
-    })
-    if (response.status === 429) throw rateLimitError(response)
-    const result = await response.json().catch(() => null)
-    if (!response.ok) {
-      throw createError({ statusCode: response.status, statusMessage: result?.message || 'Не удалось изменить статус товара' })
-    }
-    if (typeof result?.status !== 'string') {
-      throw createError({ statusCode: 502, statusMessage: 'Playerok не вернул статус товара' })
-    }
-    return result
-  }, () => ({ stop: action === 'discontinue' }))
+  const response = await fetch(`${UPSTREAM.rest}/item/${id}/${action}`, {
+    method: 'POST',
+    headers: baseHeaders(event, { accept: 'application/json' }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  if (response.status === 429) throw rateLimitError(response)
+  const result = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw createError({ statusCode: response.status, statusMessage: result?.message || 'Не удалось изменить статус товара' })
+  }
+  if (typeof result?.status !== 'string') {
+    throw createError({ statusCode: 502, statusMessage: 'Playerok не вернул статус товара' })
+  }
   expireAccountReads(event)
   const status = {
     status: result.status,

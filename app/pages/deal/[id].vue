@@ -162,7 +162,8 @@ useSeoMeta({ title: 'Сделка', robots: 'noindex' })
 const route = useRoute()
 const id = String(route.params.id)
 const { gql, catalog } = useApi()
-const { viewer, load: loadViewer } = useViewer()
+const { viewer, token, load: loadViewer } = useViewer()
+const dealPrefetch = useChatDealPrefetch(token)
 const { link: profileLink } = useProfile()
 const retry = useReadRetry(`deal:${id}`)
 let readTimer: ReturnType<typeof setTimeout> | undefined
@@ -250,7 +251,7 @@ const logs = computed(() => [...(deal.value?.logs ?? [])].sort((a, b) => Date.pa
 const shownLogs = computed(() => showAllLogs.value ? logs.value : logs.value.slice(0, 4))
 const remaining = useItemTimeRemaining(computed(() => active.value ? deal.value?.statusExpirationDate : null))
 const payoutTime = useItemTimeRemaining(computed(() => deal.value?.transaction?.statusExpirationDate))
-const actions = computed(() => deal.value && viewer.value?.id ? availableDealActions(deal.value, viewer.value.id) : [])
+const actions = computed(() => !pending.value && deal.value && viewer.value?.id ? availableDealActions(deal.value, viewer.value.id) : [])
 const primaryAction = computed(() => deal.value?.hasProblem ? actions.value.find(action => action === 'resolve') :
   actions.value.find(action => action === 'fulfill' || action === 'confirm'))
 const secondaryActions = computed(() => actions.value.filter(action => action === 'report' || action === 'refund'))
@@ -354,20 +355,32 @@ async function load() {
   if (readRequest) return
   const controller = new AbortController()
   readRequest = controller
-  const timeout = setTimeout(() => controller.abort(), 5000)
+  const session = token.value
+  let timeout: ReturnType<typeof setTimeout> | undefined
   let willRetry = false
   pending.value = true
   loadError.value = ''
   try {
+    const entry = dealPrefetch.take(id)
+    const warmed = await entry?.result
+    if (controller.signal.aborted || token.value !== session) return
+    if (entry && warmed) {
+      deal.value = warmed
+      if (Date.now() - entry.startedAt < 30_000) return
+    }
+    timeout = setTimeout(() => controller.abort(), 8000)
     const data = await gql<{ deal: DealDetails | null }>('deal', { id }, retry.onResponse, controller.signal)
-    deal.value = data.deal ?? undefined
+    if (!controller.signal.aborted && token.value === session) deal.value = data.deal ?? undefined
   } catch (cause: any) {
     if (readRequest !== controller) return
     const status = cause.statusCode ?? cause.status
     if (controller.signal.aborted || status === 408 || status === 429 || status >= 500 || (cause?.name === 'FetchError' && !status)) {
       willRetry = true
       if (!retry.waiting.value) readTimer = setTimeout(() => { void load() }, controller.signal.aborted ? 500 : 5000)
-    } else loadError.value = cause?.data?.message || cause?.message || 'Не удалось загрузить сделку'
+    } else {
+      deal.value = undefined
+      loadError.value = cause?.data?.message || cause?.message || 'Не удалось загрузить сделку'
+    }
   } finally {
     clearTimeout(timeout)
     if (readRequest === controller) {

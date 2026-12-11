@@ -194,17 +194,6 @@ async function requestGql<T>(endpoint: string, name: string, query: string, vari
   return json.data as T
 }
 
-export function listingWorkerGql<T>(token: string, name: 'item' | 'itemPriorityStatuses' | 'validateItemData' | 'publishItem', variables: Record<string, unknown>) {
-  const body = name === 'item' ? `query item($id: UUID!) {
-    item(id: $id) { __typename id status price rawPrice user { id } obtainingType { id }
-      ... on MyItem { priority updatedAt deletedAt mayBePublished } }
-  }` : operation(name).body
-  return requestGql<T>(UPSTREAM.graphql, name, body, {
-    ...(body.includes('$hasSupportAccess') ? { hasSupportAccess: false } : {}),
-    ...(body.includes('$showForbiddenImage') ? { showForbiddenImage: false } : {}), ...variables,
-  }, null, name === 'publishItem' ? 18_000 : 8_000, token)
-}
-
 export function refundDealsPage(token: string, userId: string, after?: string) {
   const query = `query deals($filter: ItemDealFilter!, $pagination: Pagination, $sort: Sort) {
     deals(filter: $filter, pagination: $pagination, sort: $sort) {
@@ -369,12 +358,14 @@ export async function catalog<T = any>(kind: CatalogKind, filter: Record<string,
   return cached(`${cacheScope(event)}:catalog:${path}:${body}`, 20_000, async () => {
     const res = await fetch(UPSTREAM.catalog + path, {
       method: 'POST',
+      signal: AbortSignal.timeout(10_000),
       headers: baseHeaders(event, { 'content-type': 'application/json', accept: 'application/json' }),
       body,
     })
     if (res.status === 429) throw rateLimitError(res)
     const json = await res.json().catch(() => null)
     if (!res.ok) throw createError({ statusCode: res.status, statusMessage: json?.message || 'catalog error', data: json })
+    if (!json || (kind === 'category-feed' && !Array.isArray(json.items))) throw createError({ statusCode: 502, statusMessage: 'Invalid catalog response' })
     return json as T
   }, event)
 }

@@ -3,6 +3,7 @@
  * seller) so the page can draw before the full item arrives; hovering a card warms the item.
  */
 import type { CatalogItem } from '~/composables/useApi'
+import type { Viewer } from './useViewer'
 import type { EditableListing } from '#shared/utils/editListing'
 import { clearProfileItemsCache } from './useProfileItemsPage'
 
@@ -64,14 +65,32 @@ export function loadItem(slug: string, fetcher = $fetch, onResponse?: (context: 
   return p
 }
 
+const useItemPreviews = () => useState<Record<string, CatalogItem>>('item-previews', () => ({}))
+
+export function useItemCardLink(item: () => CatalogItem) {
+  const previews = useItemPreviews()
+  // The app initializes the viewer once. Cards only need the current id on interaction.
+  const viewer = useState<Viewer | null>('viewer')
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function warm() {
+    const it = item()
+    if (!it.slug) return
+    if (previews.value[it.slug] !== it) previews.value = { ...previews.value, [it.slug]: it }
+    void loadItem(it.slug, $fetch, undefined, viewer.value?.id).catch(() => {})
+  }
+  onScopeDispose(() => clearTimeout(timer))
+  return {
+    onPointerenter: (e: PointerEvent) => { if (e.pointerType === 'mouse') { clearTimeout(timer); timer = setTimeout(warm, 80) } },
+    onPointerleave: () => clearTimeout(timer),
+    onPointerdown: warm,
+    onFocus: warm,
+  }
+}
+
 export function useItemNav() {
-  const previews = useState<Record<string, CatalogItem>>('item-previews', () => ({}))
+  const previews = useItemPreviews()
   const { viewer, token } = useViewer()
   const nuxtApp = useNuxtApp()
-  function remember(it: CatalogItem | null | undefined) {
-    if (!it?.slug) return
-    previews.value = { ...previews.value, [it.slug]: it }
-  }
   function recentEdit(slug: string) {
     if (import.meta.server) return
     const saved = editedItems.get(slug)
@@ -133,18 +152,7 @@ export function useItemNav() {
       } }
     }
   }
-  let timer: ReturnType<typeof setTimeout> | undefined
-  /** handlers for a link to /products/<slug> */
-  function linkHandlers(item: () => CatalogItem | null | undefined) {
-    const warm = () => { const it = item(); if (it?.slug) { remember(it); void loadItem(it.slug, $fetch, undefined, viewer.value?.id).catch(() => null) } }
-    return {
-      onPointerenter: (e: PointerEvent) => { if (e.pointerType === 'mouse') { clearTimeout(timer); timer = setTimeout(warm, 80) } },
-      onPointerleave: () => clearTimeout(timer),
-      onPointerdown: warm,
-      onFocus: warm,
-    }
-  }
-  return { previews, remember, editedItem, reconcileEdit, applyEdit, linkHandlers }
+  return { previews, editedItem, reconcileEdit, applyEdit }
 }
 
 /** Recently opened products ("Вы смотрели"), kept in localStorage like the original. */

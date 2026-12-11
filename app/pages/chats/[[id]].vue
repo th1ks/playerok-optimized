@@ -221,6 +221,25 @@ const activeDeal = computed(() => {
   return deal ? withDirection(deal) : undefined
 })
 const activeStatus = computed(() => activeDeal.value ? chatDealStatus(activeDeal.value) : null)
+const dealPrefetch = useChatDealPrefetch(token)
+onBeforeRouteUpdate((to, from) => { if (to.params.id !== from.params.id) dealPrefetch.discardExcept() })
+onBeforeRouteLeave(to => { dealPrefetch.discardExcept(/^\/deal\/([^/]+)\/?$/.exec(to.path)?.[1]) })
+const nuxtApp = useNuxtApp()
+function canWarmDeal() {
+  return selected.value?.id === activeId.value && !systemThread.value && !rateLimited.value && !document.hidden && navigator.onLine
+}
+onMounted(() => {
+  watch([activeDeal, activeId, token, rateLimited], ([deal]) => {
+    if (deal && canWarmDeal()) void dealPrefetch.prefetch(deal)
+  }, { immediate: true })
+})
+// Nuxt signals when a deal link in the message history comes into view.
+if (import.meta.client) onScopeDispose(nuxtApp.hook('link:prefetch', path => {
+  const id = /^\/deal\/([^/#?]+)/.exec(path)?.[1]
+  if (!id || !canWarmDeal()) return
+  const deal = activeDeal.value?.id === id ? activeDeal.value : messages.value.findLast(message => message.deal?.id === id)?.deal
+  if (deal) void dealPrefetch.prefetch(deal)
+}))
 function withDirection(deal: ChatDeal): ChatDeal {
   if (deal.direction || !viewer.value) return deal
   if (deal.buyerId?.toLowerCase() === viewer.value.id.toLowerCase()) return { ...deal, direction: 'IN' }

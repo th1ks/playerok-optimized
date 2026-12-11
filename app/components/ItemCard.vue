@@ -12,8 +12,7 @@
     </NuxtLink>
     <NuxtLink :to="link" class="card-img-link" v-bind="itemLink">
       <span class="card-img">
-        <PImg v-if="item.attachment?.url && !item.isAttachmentsForbidden" :src="imgSize(item.attachment.url, 400)" :alt="item.name" width="400" height="300" />
-        <PImg v-else-if="!item.attachment && !item.isAttachmentsForbidden" :src="imgSize(PHOTO_DELETED, 400)" :alt="item.name" width="400" height="300" />
+        <PImg v-if="!item.isAttachmentsForbidden" :src="imgSize(cover, 400)" :fallback-src="cover" :alt="item.name" width="400" height="300" />
         <span v-else class="card-noimg"><Icon name="eye-off-filled" :size="28" /></span>
         <SpecialEventFrame v-if="winter?.itemCard.mask" kind="item-card" />
         <span v-if="item.isAutomated" class="badge badge-auto card-auto"><Icon name="boost-filled" />Автовыдача</span>
@@ -58,12 +57,13 @@ const remaining = useItemTimeRemaining(computed(() => inSale.value ? props.item.
 const { winter } = useSpecialEvent()
 /** The original shows this picture for items whose attachment was removed. */
 const PHOTO_DELETED = 'https://playerok.fra1.digitaloceanspaces.com/photo_deleted.png'
+const cover = computed(() => props.item.attachment?.url || PHOTO_DELETED)
 /** Cards created after hydration fade in; server-rendered ones must not re-animate. */
 const animate = import.meta.client && !useNuxtApp().isHydrating
 const nav = useGameNav()
 function rememberGame() { const g = props.item.game; if (g && props.item.category) nav.remember({ ...g, categories: [props.item.category] }, false) }
 const gameLinkHandlers = nav.hoverHandlers(() => props.item.game?.slug ?? '', () => props.item.category?.slug, rememberGame)
-const itemLink = useItemNav().linkHandlers(() => props.item)
+const itemLink = useItemCardLink(() => props.item)
 const link = computed(() => `/products/${props.item.slug}`)
 const discount = computed(() => discountPercent(props.item.price, props.item.rawPrice))
 </script>
